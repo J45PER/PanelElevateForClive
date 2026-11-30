@@ -82,6 +82,15 @@ fun DashboardScreen(runtime: DashboardRuntime) {
             val lockConfig by runtime.guestLockConfig.collectAsState()
             GuestLockLayer(runtime.guestLock, lockConfig, runtime.cardContext)
             runtime.popups.Layer(runtime.cardContext)
+            // Dialogs left open (more-info, bubble pop-ups) close after a while without a touch
+            val dialogCloseAfterS by runtime.dialogCloseAfterS.collectAsState()
+            val popupHash by runtime.popups.hash.collectAsState()
+            val idleClosable = runtime.popups.hasIdleClosable
+            LaunchedEffect(idleClosable, popupHash, runtime.navigator.interactions, dialogCloseAfterS) {
+                if (dialogCloseAfterS <= 0 || !idleClosable) return@LaunchedEffect
+                delay(dialogCloseAfterS * 1000L)
+                runtime.popups.closeIdle()
+            }
             // A newly opened popup (lock feedback, doorbell) keeps the display awake and bright for its
             // first minute; long-lived reminder popups must not keep the panel lit for hours (the
             // alarm keeps the display awake on its own, see AlarmWatcher)

@@ -42,6 +42,15 @@ class DashboardSettings(context: Context) {
             ?: DEFAULT_RETURN_HOME_AFTER_S
 
     /**
+     * Seconds without touching the screen after which open dialogs close by themselves: more-info,
+     * bubble-card pop-ups and browser_mod popups that are dismissable and have no `timeout` of their
+     * own (default 60); 0 turns it off.
+     */
+    val dialogCloseAfterS: Int
+        get() = prefs.getString(KEY_DIALOG_CLOSE_AFTER_S, null)?.trim()?.toDoubleOrNull()?.toInt()?.coerceAtLeast(0)
+            ?: DEFAULT_DIALOG_CLOSE_AFTER_S
+
+    /**
      * Guest lock (see `GuestLock`): `lock_entity` (default `binary_sensor.lock_dashboards`, `none`
      * = off), `lock_video` (default `/local/screensaver.mp4`, `none` = no video) and
      * `lock_sleep_after_s` (default 10).
@@ -80,13 +89,15 @@ class DashboardSettings(context: Context) {
         const val KEY_SCALE = "scale"
         const val KEY_BROWSER_ID = "browser_id"
         const val KEY_RETURN_HOME_AFTER_S = "return_home_after_s"
+        const val KEY_DIALOG_CLOSE_AFTER_S = "dialog_close_after_s"
         const val KEY_LOCK_ENTITY = "lock_entity"
         const val KEY_LOCK_VIDEO = "lock_video"
         const val KEY_LOCK_SLEEP_AFTER_S = "lock_sleep_after_s"
         const val KEY_ALARM_ENTITY = "alarm_entity"
         const val DEFAULT_BROWSER_ID = "walldisplay Wohnbereich"
         const val DEFAULT_RETURN_HOME_AFTER_S = 120
+        const val DEFAULT_DIALOG_CLOSE_AFTER_S = 60
         val ALL_KEYS = listOf(KEY_URL, KEY_TOKEN, KEY_DASHBOARD, KEY_SCALE, KEY_BROWSER_ID, KEY_RETURN_HOME_AFTER_S,
-            KEY_LOCK_ENTITY, KEY_LOCK_VIDEO, KEY_LOCK_SLEEP_AFTER_S, KEY_ALARM_ENTITY)
+            KEY_DIALOG_CLOSE_AFTER_S, KEY_LOCK_ENTITY, KEY_LOCK_VIDEO, KEY_LOCK_SLEEP_AFTER_S, KEY_ALARM_ENTITY)
     }
 }

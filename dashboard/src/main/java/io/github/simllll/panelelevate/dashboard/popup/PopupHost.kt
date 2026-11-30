@@ -117,6 +117,24 @@ class PopupHost {
         entries.lastOrNull()?.let { dismiss(it.id) }
     }
 
+    /**
+     * True while something is open that [closeIdle] would close: a dismissable popup without its own
+     * timeout, or a bubble-card pop-up (location hash).
+     */
+    val hasIdleClosable: Boolean get() = entries.any { it.idleClosable } || _hash.value != null
+
+    /**
+     * Closes what is left open after a while without a touch (see `dialog_close_after_s`): dismissable
+     * popups without their own timeout and bubble-card pop-ups. Popups that cannot be dismissed (alarm
+     * keypad) or close by themselves (doorbell, lock feedback) stay.
+     */
+    fun closeIdle() {
+        entries.filter { it.idleClosable }.asReversed().forEach { dismiss(it.id) }
+        setHash(null)
+    }
+
+    private val Entry.idleClosable: Boolean get() = dismissible && timeoutMs == null
+
     fun dismissAll() {
         entries.toList().asReversed().forEach { dismiss(it.id) }
     }
