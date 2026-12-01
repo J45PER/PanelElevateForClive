@@ -68,6 +68,7 @@ class PopupHost {
         val dismissible: Boolean,
         val scrim: Boolean,
         val timeoutMs: Long?,
+        val idleClose: Boolean,
         val onDismiss: () -> Unit,
         val content: @Composable PopupScope.() -> Unit,
     )
@@ -92,6 +93,7 @@ class PopupHost {
      * dialog look); the layer adds the dimmed scrim when [scrim] is set. Returns the id for [dismiss].
      * @param dismissible scrim taps and back close it.
      * @param timeoutMs closes the popup automatically after this time.
+     * @param idleClose false keeps it open when [closeIdle] runs (it closes by its own logic).
      * @param onDismiss called whenever the popup is removed (by any means).
      */
     fun show(
@@ -99,11 +101,12 @@ class PopupHost {
         dismissible: Boolean = true,
         scrim: Boolean = true,
         timeoutMs: Long? = null,
+        idleClose: Boolean = true,
         onDismiss: () -> Unit = {},
         content: @Composable PopupScope.() -> Unit,
     ): String {
         entries.removeAll { it.id == id }
-        entries += Entry(id, dismissible, scrim, timeoutMs, onDismiss, content)
+        entries += Entry(id, dismissible, scrim, timeoutMs, idleClose, onDismiss, content)
         return id
     }
 
@@ -116,6 +119,27 @@ class PopupHost {
     fun dismissTop() {
         entries.lastOrNull()?.let { dismiss(it.id) }
     }
+
+    /**
+     * True while something is open that [closeIdle] would close: a dismissable popup without its own
+     * timeout, or a bubble-card pop-up (location hash).
+     */
+    val hasIdleClosable: Boolean
+        get() = entries.any { it.idleClosable } || _hash.value?.let { h -> entries.none { it.id == HASH_PREFIX + h } } == true
+
+    /**
+     * Closes what is left open after a while without a touch (see `dialog_close_after_s`): dismissable
+     * popups without their own timeout and bubble-card pop-ups. Popups that cannot be dismissed (alarm
+     * keypad), close by themselves (doorbell, lock feedback) or are state-driven (bubble pop-up with
+     * `trigger_close`) stay.
+     */
+    fun closeIdle() {
+        entries.filter { it.idleClosable }.asReversed().forEach { dismiss(it.id) }
+        val h = _hash.value ?: return
+        if (entries.none { it.id == HASH_PREFIX + h }) setHash(null)
+    }
+
+    private val Entry.idleClosable: Boolean get() = dismissible && timeoutMs == null && idleClose
 
     fun dismissAll() {
         entries.toList().asReversed().forEach { dismiss(it.id) }
@@ -277,6 +301,7 @@ class PopupHost {
     companion object {
         const val MORE_INFO_ID = "more-info"
         const val BROWSER_MOD_PREFIX = "browser-mod:"
+        const val HASH_PREFIX = "hash:"
     }
 }
 
@@ -330,6 +355,7 @@ fun PopupHost.HashPopup(
     hash: String,
     dismissible: Boolean = true,
     scrim: Boolean = true,
+    idleClose: Boolean = true,
     content: @Composable PopupScope.() -> Unit,
 ) {
     val current by this.hash.collectAsState()
@@ -337,9 +363,10 @@ fun PopupHost.HashPopup(
     if (current != hash || !LocalViewActive.current) return
     DisposableEffect(hash) {
         val id = show(
-            id = "hash:$hash",
+            id = PopupHost.HASH_PREFIX + hash,
             dismissible = dismissible,
             scrim = scrim,
+            idleClose = idleClose,
             onDismiss = { if (this@HashPopup.hash.value == hash) setHash(null) },
         ) { latest(this) }
         onDispose { dismiss(id) }

@@ -88,6 +88,11 @@ class DashboardRuntime private constructor(context: Context) {
     /** See [DashboardSettings.returnHomeAfterS]. */
     val returnHomeAfterS: StateFlow<Int> = _returnHomeAfterS.asStateFlow()
 
+    private val _dialogCloseAfterS = MutableStateFlow(settings.dialogCloseAfterS)
+
+    /** See [DashboardSettings.dialogCloseAfterS]. */
+    val dialogCloseAfterS: StateFlow<Int> = _dialogCloseAfterS.asStateFlow()
+
     private val _guestLockConfig = MutableStateFlow(settings.guestLock)
 
     /** See [DashboardSettings.guestLock]. */
@@ -128,6 +133,7 @@ class DashboardRuntime private constructor(context: Context) {
         hass.configure(config)
         browserMod.setBrowserId(settings.browserId)
         _returnHomeAfterS.value = settings.returnHomeAfterS
+        _dialogCloseAfterS.value = settings.dialogCloseAfterS
         _guestLockConfig.value = settings.guestLock
         alarm.setEntity(settings.alarmEntity)
         val urlPath = settings.dashboard

@@ -75,7 +75,8 @@ import kotlinx.serialization.json.JsonObject
  * any tap inside with `close_on_click`, `navigate` to another hash, or `trigger_close`.
  *
  * `trigger_entity` + `trigger_state` open the pop-up whenever the entity changes to that state
- * (also when it already is in that state when the view loads, like Bubble does).
+ * (also when it already is in that state when the view loads, like Bubble does). With
+ * `trigger_close` the entity also closes it again, and the idle timeout leaves it open.
  *
  * Content is composed only while open; template subscriptions are shared and kept for a few
  * seconds, so reopening is instant.
@@ -91,7 +92,10 @@ class BubblePopUpCard(private val config: JsonObject) : CardRenderer {
     override fun Effects(ctx: CardContext) {
         val hash = hash ?: return
         Trigger(ctx, hash)
-        ctx.popups.HashPopup(hash, scrim = false) { Sheet() }
+        // State-driven pop-ups (trigger_entity + trigger_close) stay until the entity changes, not
+        // until the idle timeout (dialog_close_after_s)
+        val stateDriven = config.string("trigger_entity") != null && config.bool("trigger_close") == true
+        ctx.popups.HashPopup(hash, scrim = false, idleClose = !stateDriven) { Sheet() }
     }
 
     @Composable
