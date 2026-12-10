@@ -26,6 +26,39 @@ pin_entity: input_text.house_pin         # compared on the panel
 unlock_action / lock_action / clive_action / notifications_action / answer_action / hangup_action: <Lovelace action>
 ```
 
-Not built yet: the Clive sheet, the multi-page Settings and the setup flow from the web
-mockup, two-way audio controls on the camera, and the Church Drive icon set (MDI is used).
-The Clive footer button runs `clive_action` until the sheet exists.
+## House PIN (6 digits)
+
+The PIN is never stored as plain text. The Clive Admin app writes a salted PBKDF2 hash to the
+text helper named in `pin_hash_entity` (here `input_text.house_pin_hash`, mode password). The
+panel checks what is typed against it on the panel (`EntrancePin.kt`), and locks the keypad for a
+minute after 5 wrong codes. Format: `pbkdf2-sha256$<iterations>$<salt hex>$<hash hex>`.
+
+```python
+import hashlib, os
+salt = os.urandom(16); n = 250_000
+value = f"pbkdf2-sha256${n}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', b'123456', salt, n).hex()}"
+# set input_text.house_pin_hash to `value`
+```
+
+A 6-digit PIN has only a million values, so a hash cannot make it strong against someone who can
+read the helper. Keep the helper visible to admins only.
+
+## More config
+
+`clive` (Assist satellite entity), `clive_agent`, `clive_pills` (`[{text, card: weather|doors}]`),
+`clive_switches`, `dnd_entity`, `mic_action`, `speaker_action`, `test_audio_action`,
+`pairing_code_entity`, `reset_action`, `alarm_code_length`, `name`, `room`.
+
+## Settings
+
+Full screen, a menu of pages. Display, Sound and Clive, Dashboard, Hardware, Connection and This
+panel read and write PanelElevate's own settings through its local HTTP API (`/settings`). Set the
+dashboard setting `panel_api_token` if `httpApiToken` is set. Dashboard, Hardware and Connection
+ask for the house PIN once per visit.
+
+## Not verified
+
+None of this has been compiled or run (no Android SDK here). Clive speaks only through the
+satellite; the suggestion pills send text to `conversation.process` and show only structured
+cards, never his words. Pairing shows a code and status; the pairing protocol itself lives in the
+Clive Admin app. The Church Drive icon set is not used (MDI is).

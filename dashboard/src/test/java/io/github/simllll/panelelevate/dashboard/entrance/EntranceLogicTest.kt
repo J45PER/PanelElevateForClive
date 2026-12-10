@@ -81,4 +81,14 @@ class EntranceLogicTest {
         assertEquals("Alarm", houseHeadline("triggered", false, false))
         assertEquals("Front door open", houseHeadline("disarmed", true, false))
     }
+
+    @Test
+    fun cliveMoodFollowsSatellite() {
+        assertEquals(CliveMood.IDLE, cliveMood(null, false))
+        assertEquals(CliveMood.IDLE, cliveMood("idle", false))
+        assertEquals(CliveMood.LISTENING, cliveMood("listening", false))
+        assertEquals(CliveMood.THINKING, cliveMood("processing", false))
+        assertEquals(CliveMood.THINKING, cliveMood("idle", true))
+        assertEquals(CliveMood.SPEAKING, cliveMood("responding", false))
+    }
 }

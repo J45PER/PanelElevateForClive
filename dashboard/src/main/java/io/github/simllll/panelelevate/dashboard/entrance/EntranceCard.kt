@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import io.github.simllll.panelelevate.dashboard.DashboardSettings
 import io.github.simllll.panelelevate.dashboard.camera.CameraPicture
 import io.github.simllll.panelelevate.dashboard.cards.CardContext
 import io.github.simllll.panelelevate.dashboard.cards.CardRenderer
@@ -57,25 +59,14 @@ import io.github.simllll.panelelevate.dashboard.json.jsonOf
 import io.github.simllll.panelelevate.dashboard.json.obj
 import io.github.simllll.panelelevate.dashboard.json.string
 import io.github.simllll.panelelevate.dashboard.popup.ButtonFeedbackContract
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-/** Church Drive entrance look: black ground, brass accents, colour used sparingly. */
-private object E {
-    val ground = Color(0xFF000000)
-    val card = Color(0xFF151515)
-    val key = Color(0xFF242424)
-    val text = Color(0xFFF2F0EA)
-    val soft = Color(0xFF9A978F)
-    val brass = Color(0xFFB8975A)
-    val green = Color(0xFF4FD08A)
-    val red = Color(0xFFE5534B)
-    val lights = Color(0xFFF2C464)
-    val scrim = Color(0xB8000000)
-}
 
 private data class LightCfg(val entity: String, val name: String?)
 private data class TodoCfg(val entity: String, val name: String?, val color: Color)
@@ -111,7 +102,17 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     private val doorContact = config.string("door_contact")
     private val lockEntity = config.string("lock_entity")
     private val weather = config.string("weather")
-    private val pinEntity = config.string("pin_entity")
+    private val pinHashEntity = config.string("pin_hash_entity")
+    private val satellite = config.string("clive")
+    private val agent = config.string("clive_agent")
+    private val pills = config.array("clive_pills")?.mapNotNull { it.asObject() }?.let { parsePills(it) }?.takeIf { it.isNotEmpty() } ?: DEFAULT_PILLS
+    private val cliveSwitches = config.array("clive_switches")?.mapNotNull { it.asObject() }
+        ?.mapNotNull { o -> o.string("entity")?.let { e -> (o.string("name") ?: e.substringAfter('.')) to e } } ?: emptyList()
+    private val dndEntity = config.string("dnd_entity")
+    private val panelName = config.string("name") ?: "Entrance panel"
+    private val roomName = config.string("room") ?: "Entrance"
+    private val pairingCodeEntity = config.string("pairing_code_entity")
+    private val alarmCodeLength = config.int("alarm_code_length") ?: 4
     private val lights = config.array("lights")?.mapNotNull { it.asObject() ?: it.asString()?.let { s -> jsonOf("entity" to s) } }
         ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name")) } } ?: emptyList()
     private val todos = config.array("todos")?.mapNotNull { it.asObject() }
@@ -131,7 +132,10 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     // ---------------------------------------------------------------- screen
 
-    private enum class Sheet { NONE, PIN, ALARM, NOTIFICATIONS }
+    private enum class Sheet { NONE, ALARM, NOTIFICATIONS, SETTINGS, CLIVE, PAIR }
+
+    /** Why the house PIN keypad is open. */
+    private enum class PinFor { DOOR, ADMIN, PAIR }
 
     @Composable
     private fun Screen(ctx: CardContext) {
@@ -141,6 +145,17 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         val lockState = ctx.entity(lockEntity)?.state
 
         var sheet by remember { mutableStateOf(Sheet.NONE) }
+        var pinFor by remember { mutableStateOf<PinFor?>(null) }
+        var settingsPage by remember { mutableStateOf(SettingsPages.HUB) }
+        var adminOk by remember { mutableStateOf(false) }
+        var pendingPage by remember { mutableStateOf<String?>(null) }
+        var micOn by remember { mutableStateOf(false) }
+        var spkOn by remember { mutableStateOf(false) }
+        val context = LocalContext.current
+        val settingsClient = remember { PanelSettingsClient(DashboardSettings(context).prefs.getString("panel_api_token", null)) }
+        LaunchedEffect(sheet) {
+            if (sheet != Sheet.SETTINGS) { adminOk = false; settingsPage = SettingsPages.HUB }
+        }
         var expanded by remember { mutableStateOf(false) }
         var onCall by remember { mutableStateOf(false) }
         var localUnlockedAt by remember { mutableStateOf(0L) }
@@ -152,7 +167,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         var wasHot by remember { mutableStateOf(false) }
         var wasRinging by remember { mutableStateOf(false) }
         LaunchedEffect(hot, ringing) {
-            if (shouldCloseSheets(wasHot, hot, wasRinging, ringing)) sheet = Sheet.NONE
+            if (shouldCloseSheets(wasHot, hot, wasRinging, ringing)) { sheet = Sheet.NONE; pinFor = null }
             if (wasRinging && !ringing && !onCall) expanded = false
             wasHot = hot
             wasRinging = ringing
@@ -169,17 +184,17 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         val footer = footerActions(FooterState(ringing, onCall, expanded, unlocked))
         val doAction: (FooterAction) -> Unit = { a ->
             when (a) {
-                FooterAction.LIVE_VIEW -> { sheet = Sheet.NONE; expanded = true }
-                FooterAction.CLOSE_VIEW -> expanded = false
-                FooterAction.ANSWER -> { onCall = true; expanded = true; config.obj("answer_action")?.let { ctx.actions.perform(it, config) } }
-                FooterAction.HANG_UP -> { onCall = false; expanded = false; config.obj("hangup_action")?.let { ctx.actions.perform(it, config) } }
+                FooterAction.LIVE_VIEW -> { sheet = Sheet.NONE; pinFor = null; expanded = true }
+                FooterAction.CLOSE_VIEW -> { expanded = false; micOn = false; spkOn = false }
+                FooterAction.ANSWER -> { onCall = true; expanded = true; micOn = true; spkOn = true; config.obj("answer_action")?.let { ctx.actions.perform(it, config) } }
+                FooterAction.HANG_UP -> { onCall = false; expanded = false; micOn = false; spkOn = false; config.obj("hangup_action")?.let { ctx.actions.perform(it, config) } }
                 FooterAction.UNLOCK -> if (!hot) {
                     if (config.obj("unlock_action") == null && lockEntity == null) ctx.popups.toast("No door lock is set up for this panel")
-                    else if (pinEntity == null) unlockNow(ctx) { localUnlockedAt = System.currentTimeMillis() } else sheet = Sheet.PIN
+                    else if (pinHashEntity == null) unlockNow(ctx) { localUnlockedAt = System.currentTimeMillis() } else pinFor = PinFor.DOOR
                 }
                 FooterAction.LOCK -> { config.obj("lock_action")?.let { ctx.actions.perform(it, config) }; localUnlockedAt = 0L }
                 FooterAction.NOTIFICATIONS -> if (!hot) sheet = if (sheet == Sheet.NOTIFICATIONS) Sheet.NONE else Sheet.NOTIFICATIONS
-                FooterAction.CLIVE -> if (!hot) config.obj("clive_action")?.let { ctx.actions.perform(it, config) }
+                FooterAction.CLIVE -> if (!hot) sheet = if (sheet == Sheet.CLIVE) Sheet.NONE else Sheet.CLIVE
             }
         }
         val latestDo by rememberUpdatedState(doAction)
@@ -188,30 +203,79 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
         Box(Modifier.fillMaxSize().background(E.ground)) {
             Column(Modifier.fillMaxSize()) {
-                Header(ctx, alarmState, doorOpen, unlocked)
+                Header(ctx, alarmState, doorOpen, unlocked) { if (!hot) sheet = Sheet.SETTINGS }
                 Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     AlarmCard(ctx, alarmState) { if (!hot) sheet = Sheet.ALARM }
-                    Security(ctx, expanded, ringing, onCall, doorOpen, unlocked, Modifier.weight(1f))
+                    Security(
+                        ctx, expanded, ringing, onCall, doorOpen, unlocked, Modifier.weight(1f), micOn, spkOn,
+                        onMic = { micOn = !micOn; config.obj("mic_action")?.let { ctx.actions.perform(it, config) } },
+                        onSpk = { spkOn = !spkOn; config.obj("speaker_action")?.let { ctx.actions.perform(it, config) } },
+                    )
                     if (!expanded && lights.isNotEmpty()) Lights(ctx)
                     if (!expanded && todos.isNotEmpty()) Todos(ctx)
                 }
                 Footer(footer, ringing, doAction)
             }
-            if (sheet != Sheet.NONE && !hot) {
-                Box(Modifier.fillMaxSize().background(E.scrim).clickable { sheet = Sheet.NONE })
-                Box(Modifier.fillMaxSize().padding(bottom = FOOTER_H), contentAlignment = Alignment.BottomCenter) {
-                    when (sheet) {
-                        Sheet.PIN -> PinSheet(ctx, "Unlock front door", onClose = { sheet = Sheet.NONE }) {
-                            sheet = Sheet.NONE
-                            unlockNow(ctx) { localUnlockedAt = System.currentTimeMillis() }
+            if (!hot) {
+                if (sheet == Sheet.CLIVE) Box(Modifier.fillMaxSize().padding(bottom = FOOTER_H)) {
+                    CliveSheet(
+                        CliveEnv(
+                            ctx, satellite, agent, pills, weather, alarmState, doorOpen, unlocked, notificationCount(alarmState, doorOpen),
+                            onOpen = { config.obj("clive_action")?.let { ctx.actions.perform(it, config) } },
+                        ),
+                        onClose = { sheet = Sheet.NONE },
+                    )
+                }
+                if (sheet == Sheet.SETTINGS) Box(Modifier.fillMaxSize().padding(bottom = FOOTER_H)) {
+                    SettingsScreen(
+                        SettingsEnv(
+                            ctx, settingsClient, adminOk, panelName, roomName, cliveSwitches, dashboardFacts(context),
+                            onTestAudio = config.obj("test_audio_action")?.let { a -> { ctx.actions.perform(a, config) } },
+                            onPair = { pinFor = PinFor.PAIR },
+                            onNeedAdmin = { p -> pendingPage = p; pinFor = PinFor.ADMIN },
+                        ),
+                        page = settingsPage, onPage = { settingsPage = it }, onClose = { sheet = Sheet.NONE },
+                    )
+                }
+                if (sheet == Sheet.ALARM || sheet == Sheet.NOTIFICATIONS || sheet == Sheet.PAIR || pinFor != null) {
+                    Box(Modifier.fillMaxSize().background(E.scrim).clickable { sheet = if (sheet == Sheet.SETTINGS) sheet else Sheet.NONE; pinFor = null })
+                    Box(Modifier.fillMaxSize().padding(bottom = FOOTER_H), contentAlignment = Alignment.BottomCenter) {
+                        val pf = pinFor
+                        when {
+                            pf != null -> PinSheet(
+                                ctx, when (pf) { PinFor.DOOR -> "Unlock front door"; PinFor.ADMIN -> "Administrator settings"; PinFor.PAIR -> "Pair or reset this panel" },
+                                onClose = { pinFor = null },
+                            ) {
+                                pinFor = null
+                                when (pf) {
+                                    PinFor.DOOR -> unlockNow(ctx) { localUnlockedAt = System.currentTimeMillis() }
+                                    PinFor.ADMIN -> { adminOk = true; pendingPage?.let { settingsPage = it }; pendingPage = null }
+                                    PinFor.PAIR -> sheet = Sheet.PAIR
+                                }
+                            }
+                            sheet == Sheet.ALARM -> AlarmSheet(ctx, alarmState, onClose = { sheet = Sheet.NONE })
+                            sheet == Sheet.NOTIFICATIONS -> NotificationsSheet(ctx, alarmState, doorOpen, onClose = { sheet = Sheet.NONE })
+                            sheet == Sheet.PAIR -> PairSheet(ctx, onClose = { sheet = Sheet.SETTINGS })
                         }
-                        Sheet.ALARM -> AlarmSheet(ctx, alarmState, onClose = { sheet = Sheet.NONE })
-                        Sheet.NOTIFICATIONS -> NotificationsSheet(ctx, alarmState, doorOpen, onClose = { sheet = Sheet.NONE })
-                        Sheet.NONE -> {}
                     }
                 }
             }
         }
+    }
+
+    private fun notificationCount(alarmState: String?, doorOpen: Boolean): Int =
+        (if (doorOpen) 1 else 0) + (if (alarmState != null && alarmState != "disarmed") 1 else 0)
+
+    /** Read-only facts of the native dashboard shown on the Dashboard page. */
+    private fun dashboardFacts(context: Context): List<Pair<String, String>> {
+        val d = DashboardSettings(context)
+        return listOf(
+            "Dashboard" to (d.dashboard ?: "Default"),
+            "Home Assistant" to (d.url ?: "Not set"),
+            "Browser ID" to (d.browserId ?: "Off"),
+            "Return to the first view" to (if (d.returnHomeAfterS > 0) "after ${d.returnHomeAfterS} s" else "Off"),
+            "Guest lock" to (d.guestLock.entity ?: "Off"),
+        )
     }
 
     private fun unlockNow(ctx: CardContext, markUnlocked: () -> Unit) {
@@ -240,14 +304,19 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     // ---------------------------------------------------------------- header
 
     @Composable
-    private fun Header(ctx: CardContext, alarmState: String?, doorOpen: Boolean, unlocked: Boolean) {
+    private fun Header(ctx: CardContext, alarmState: String?, doorOpen: Boolean, unlocked: Boolean, onSettings: () -> Unit) {
         val now = ctx.now()
+        val dnd = ctx.entity(dndEntity)?.state == "on"
         val w = ctx.entity(weather)
         val temp = w?.attrDouble("temperature")?.let { Math.round(it).toString() + "°" }
         Column(Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
                 T(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), 84, FontWeight.Light)
                 Box(Modifier.weight(1f))
+                if (dndEntity != null) RoundBtn(if (dnd) "mdi:moon-waning-crescent" else "mdi:bell-outline", dnd) { ctx.actions.callService("homeassistant", "toggle", null, jsonOf("entity_id" to dndEntity)) }
+                Box(Modifier.width(10.dp))
+                RoundBtn("mdi:tune-vertical", false, onSettings)
+                Box(Modifier.width(18.dp))
                 if (temp != null) T(temp + (w.state.let { " · " + it.replace('-', ' ').replaceFirstChar { c -> c.uppercase() } }), 22, color = E.soft)
             }
             T(SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date(now)), 22, color = E.soft)
@@ -283,7 +352,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     @Composable
     private fun AlarmSheet(ctx: CardContext, state: String?, onClose: () -> Unit) {
         var pending by remember { mutableStateOf<String?>(null) }
-        val pin = remember { PinEntry(4) }
+        val pin = remember { PinEntry(alarmCodeLength) }
         var dots by remember { mutableStateOf(0) }
         SheetFrame("Alarm · " + alarmLabel(state), onClose) {
             if (pending == null) {
@@ -299,7 +368,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                     }
                 }
             } else {
-                Keypad(dots) { k ->
+                Keypad(dots, null, alarmCodeLength) { k ->
                     if (k == '<') { pin.backspace(); dots = pin.digits.length; return@Keypad }
                     val full = pin.press(k)
                     dots = pin.digits.length
@@ -315,7 +384,10 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     // ---------------------------------------------------------------- security
 
     @Composable
-    private fun Security(ctx: CardContext, expanded: Boolean, ringing: Boolean, onCall: Boolean, doorOpen: Boolean, unlocked: Boolean, modifier: Modifier) {
+    private fun Security(
+        ctx: CardContext, expanded: Boolean, ringing: Boolean, onCall: Boolean, doorOpen: Boolean, unlocked: Boolean, modifier: Modifier,
+        micOn: Boolean, spkOn: Boolean, onMic: () -> Unit, onSpk: () -> Unit,
+    ) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (camera != null) {
                 Box(Modifier.fillMaxWidth().then(if (expanded) Modifier.weight(1f) else Modifier.height(260.dp)).clip(RoundedCornerShape(22.dp)).background(E.card)) {
@@ -324,6 +396,10 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                         Box(Modifier.align(Alignment.TopStart).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(E.scrim).padding(horizontal = 14.dp, vertical = 8.dp)) {
                             T(if (onCall) "On call · front door" else "Someone is at the front door", 18, color = E.text)
                         }
+                    }
+                    if (expanded || ringing || onCall) Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RoundBtn(if (micOn) "mdi:microphone" else "mdi:microphone-off", micOn, onMic)
+                        RoundBtn(if (spkOn) "mdi:volume-high" else "mdi:volume-off", spkOn, onSpk)
                     }
                 }
             }
@@ -367,21 +443,56 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     @Composable
     private fun PinSheet(ctx: CardContext, title: String, onClose: () -> Unit, onOk: () -> Unit) {
-        val expected = ctx.entity(pinEntity)?.state
-        val pin = remember { PinEntry(expected?.length?.coerceIn(4, 8) ?: 4) }
+        val stored = ctx.entity(pinHashEntity)?.state
+        val isSet = PinHash.isSet(stored)
+        val pin = remember { PinEntry(PinHash.PIN_LENGTH) }
+        val throttle = remember { PinThrottle() }
+        val scope = rememberCoroutineScope()
         var dots by remember { mutableStateOf(0) }
-        var wrong by remember { mutableStateOf(false) }
-        LaunchedEffect(dots, wrong) { delay(20_000); onClose() }
+        var hint by remember { mutableStateOf<String?>(null) }
+        var checking by remember { mutableStateOf(false) }
+        LaunchedEffect(dots, hint) { delay(20_000); onClose() }
         SheetFrame(title, onClose) {
-            Keypad(dots, if (wrong) "Wrong PIN. Try again." else null) { k ->
-                wrong = false
+            if (!isSet) ET("No house PIN is set. Set one in the Clive Admin app.", 20, color = E.soft)
+            else Keypad(dots, hint ?: if (checking) "Checking…" else null, PinHash.PIN_LENGTH) { k ->
+                if (checking) return@Keypad
+                val locked = throttle.lockedFor(System.currentTimeMillis())
+                if (locked > 0) { hint = "Too many tries. Wait ${(locked + 999) / 1000} s."; return@Keypad }
+                hint = null
                 if (k == '<') { pin.backspace(); dots = pin.digits.length; return@Keypad }
                 val full = pin.press(k)
                 dots = pin.digits.length
                 if (full != null) {
-                    if (expected == null || expected == full) onOk() else { wrong = true; pin.clear(); dots = 0 }
+                    checking = true
+                    scope.launch {
+                        val ok = withContext(Dispatchers.Default) { PinHash.verify(full, stored) }
+                        throttle.record(ok, System.currentTimeMillis())
+                        checking = false
+                        pin.clear(); dots = 0
+                        if (ok) onOk() else hint = if (throttle.lockedFor(System.currentTimeMillis()) > 0) "Too many tries. Wait a minute." else "Wrong PIN. Try again."
+                    }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun PairSheet(ctx: CardContext, onClose: () -> Unit) {
+        val code = ctx.entity(pairingCodeEntity)?.state?.takeIf { it != "unknown" && it != "unavailable" }
+        val sat = ctx.entity(satellite)
+        SheetFrame("Pair or reset", onClose) {
+            ET("Only an administrator can pair a panel.", 18, color = E.soft)
+            ET("Open the Clive Admin app, choose Add panel, then enter this code.", 20)
+            ET(code?.chunked(3)?.joinToString(" ") ?: "No code yet", 56, FontWeight.Light, E.brass, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            ET(if (sat == null) "Not paired" else "Paired as ${sat.friendlyName}", 18, color = E.soft)
+            config.obj("reset_action")?.let { a -> Key("Reset this panel", Modifier.fillMaxWidth().height(64.dp)) { ctx.actions.perform(a, config); onClose() } }
+        }
+    }
+
+    @Composable
+    private fun RoundBtn(icon: String, active: Boolean, onClick: () -> Unit) {
+        Box(Modifier.size(52.dp).clip(CircleShape).background(if (active) E.brass.copy(alpha = .35f) else E.key).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+            MdiIcon(icon, if (active) E.brass else E.text, size = 26.dp)
         }
     }
 
@@ -482,10 +593,10 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     /** 4-digit keypad with dots; [onKey] gets a digit or '<' for backspace. */
     @Composable
-    private fun Keypad(dots: Int, hint: String? = null, onKey: (Char) -> Unit) {
+    private fun Keypad(dots: Int, hint: String? = null, count: Int = 4, onKey: (Char) -> Unit) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.height(28.dp)) {
-                repeat(4) { i -> Box(Modifier.size(18.dp).clip(CircleShape).background(if (i < dots) E.brass else E.key)) }
+                repeat(count) { i -> Box(Modifier.size(18.dp).clip(CircleShape).background(if (i < dots) E.brass else E.key)) }
             }
             T(hint ?: " ", 16, color = E.red)
             listOf("123", "456", "789", " 0<").forEach { row ->
