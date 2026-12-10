@@ -91,4 +91,28 @@ class EntranceLogicTest {
         assertEquals(CliveMood.THINKING, cliveMood("idle", true))
         assertEquals(CliveMood.SPEAKING, cliveMood("responding", false))
     }
+
+    @Test
+    fun nightModeCapsLightsAndKeepsCriticalNotifications() {
+        assertEquals(30, nightCap(80, true))
+        assertEquals(80, nightCap(80, false))
+        assertEquals(10, nightCap(10, true))
+        assertEquals(listOf("Front door is open"), notificationItems("armed_home", true, true, true, night = true))
+        assertEquals(listOf("Alarm: triggered"), notificationItems("triggered", false, false, false, night = true))
+        assertEquals(
+            listOf("Front door is open", "Alarm: armed home", "Front door is unlocked", "Motion on the driveway"),
+            notificationItems("armed_home", true, true, true, night = false),
+        )
+        assertEquals(emptyList<String>(), notificationItems("disarmed", false, false, false, night = false))
+    }
+
+    @Test
+    fun motionLabels() {
+        assertEquals(null, motionLabel(null, 0, 0))
+        assertEquals("Motion now", motionLabel(true, 0, 5_000))
+        assertEquals("Clear · just now", motionLabel(false, 1_000, 20_000))
+        assertEquals("Clear · 12 min", motionLabel(false, 0, 12 * 60_000L))
+        assertEquals("Clear · 2 h", motionLabel(false, 0, 125 * 60_000L))
+        assertEquals("Clear · 3 d", motionLabel(false, 0, 3 * 24 * 60 * 60_000L))
+    }
 }

@@ -95,3 +95,35 @@ fun houseHeadline(alarmState: String?, doorOpen: Boolean, unlocked: Boolean): St
     unlocked -> "Front door unlocked"
     else -> "All quiet"
 }
+
+// ---------------------------------------------------------------- night mode
+
+/** Night mode caps what the panel can turn lights up to (default 30 %). */
+fun nightCap(percent: Int, night: Boolean, cap: Int = 30): Int = if (night) minOf(percent, cap) else percent
+
+/**
+ * What the notifications sheet lists. Night mode keeps only what is critical (the alarm going off,
+ * the front door standing open); the rest waits until morning.
+ */
+fun notificationItems(alarmState: String?, doorOpen: Boolean, unlocked: Boolean, drivewayMotion: Boolean, night: Boolean): List<String> = buildList {
+    if (alarmHot(alarmState)) add("Alarm: " + if (alarmState == "pending") "entry delay" else "triggered")
+    if (doorOpen) add("Front door is open")
+    if (!night) {
+        if (alarmState != null && alarmState != "disarmed" && !alarmHot(alarmState)) add("Alarm: " + alarmState.replace('_', ' '))
+        if (unlocked) add("Front door is unlocked")
+        if (drivewayMotion) add("Motion on the driveway")
+    }
+}
+
+/** "Motion now", or how long it has been clear ("Clear · 12 min", "Clear · 2 h"). Null state = no sensor. */
+fun motionLabel(motionOn: Boolean?, changedMs: Long, nowMs: Long): String? {
+    if (motionOn == null) return null
+    if (motionOn) return "Motion now"
+    val min = ((nowMs - changedMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        min < 1 -> "Clear · just now"
+        min < 60 -> "Clear · $min min"
+        min < 24 * 60 -> "Clear · ${min / 60} h"
+        else -> "Clear · ${min / (24 * 60)} d"
+    }
+}

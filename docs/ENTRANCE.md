@@ -46,14 +46,24 @@ read the helper. Keep the helper visible to admins only.
 ## More config
 
 `clive` (Assist satellite entity), `clive_agent`, `clive_pills` (`[{text, card: weather|doors}]`),
-`clive_switches`, `dnd_entity`, `mic_action`, `speaker_action`, `test_audio_action`,
+`clive_switches`, `night_entity`, `night_max_brightness`, `driveway_motion`, `mic_action`, `speaker_action`, `test_audio_action`,
 `pairing_code_entity`, `reset_action`, `alarm_code_length`, `name`, `room`.
+
+## Lights and night mode
+
+Each light is a card with the brightness bar (steps of 5 %) and a presence bar under it: set
+`motion:` on the light to a motion or occupancy binary sensor ("Motion now", "Clear · 12 min").
+
+Night mode is a switch (`night_entity`, here `input_boolean.night_mode`; a routine can turn it on
+and off). While it is on: the screen is dimmed, lights cannot be turned above `night_max_brightness`
+(default 30 %), the task cards are hidden, and the notifications sheet lists only urgent things
+(the alarm going off, the front door open). The doorbell, the alarm and Clive still work.
 
 ## Settings
 
 Full screen, a menu of pages. Display, Sound and Clive, Dashboard, Hardware, Connection and This
-panel read and write PanelElevate's own settings through its local HTTP API (`/settings`). Set the
-dashboard setting `panel_api_token` if `httpApiToken` is set. Dashboard, Hardware and Connection
+panel read and write PanelElevate's own settings through its local HTTP API (`/settings`). `scripts/setup.sh` stores the API token for it
+(dashboard setting `panel_api_token`). Dashboard, Hardware and Connection
 ask for the house PIN once per visit.
 
 ## Not verified

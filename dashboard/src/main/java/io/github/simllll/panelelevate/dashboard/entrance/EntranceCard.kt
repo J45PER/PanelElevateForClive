@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,7 +69,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class LightCfg(val entity: String, val name: String?)
+private data class LightCfg(val entity: String, val name: String?, val motion: String?)
 private data class TodoCfg(val entity: String, val name: String?, val color: Color)
 
 /**
@@ -108,13 +109,16 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     private val pills = config.array("clive_pills")?.mapNotNull { it.asObject() }?.let { parsePills(it) }?.takeIf { it.isNotEmpty() } ?: DEFAULT_PILLS
     private val cliveSwitches = config.array("clive_switches")?.mapNotNull { it.asObject() }
         ?.mapNotNull { o -> o.string("entity")?.let { e -> (o.string("name") ?: e.substringAfter('.')) to e } } ?: emptyList()
-    private val dndEntity = config.string("dnd_entity")
+    /** The night mode switch (an input_boolean). `dnd_entity` is the old name and still works. */
+    private val nightEntity = config.string("night_entity") ?: config.string("dnd_entity")
+    private val nightMax = config.int("night_max_brightness") ?: 30
+    private val drivewayMotion = config.string("driveway_motion")
     private val panelName = config.string("name") ?: "Entrance panel"
     private val roomName = config.string("room") ?: "Entrance"
     private val pairingCodeEntity = config.string("pairing_code_entity")
     private val alarmCodeLength = config.int("alarm_code_length") ?: 4
     private val lights = config.array("lights")?.mapNotNull { it.asObject() ?: it.asString()?.let { s -> jsonOf("entity" to s) } }
-        ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name")) } } ?: emptyList()
+        ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name"), o.string("motion")) } } ?: emptyList()
     private val todos = config.array("todos")?.mapNotNull { it.asObject() }
         ?.mapNotNull { o -> o.string("entity")?.let { TodoCfg(it, o.string("name"), parseColor(o.string("color")) ?: E.brass) } } ?: emptyList()
     private val unlockAfterMs = (config.int("relock_seconds") ?: 30) * 1000L
@@ -144,6 +148,8 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         val doorOpen = ctx.entity(doorContact)?.state == "on"
         val lockState = ctx.entity(lockEntity)?.state
 
+        val night = ctx.entity(nightEntity)?.state == "on"
+        val drivewayOn = ctx.entity(drivewayMotion)?.state == "on"
         var sheet by remember { mutableStateOf(Sheet.NONE) }
         var pinFor by remember { mutableStateOf<PinFor?>(null) }
         var settingsPage by remember { mutableStateOf(SettingsPages.HUB) }
@@ -152,7 +158,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         var micOn by remember { mutableStateOf(false) }
         var spkOn by remember { mutableStateOf(false) }
         val context = LocalContext.current
-        val settingsClient = remember { PanelSettingsClient(DashboardSettings(context).prefs.getString("panel_api_token", null)) }
+        val settingsClient = remember { PanelSettingsClient(DashboardSettings(context).prefs.getString(DashboardSettings.KEY_PANEL_API_TOKEN, null)) }
         LaunchedEffect(sheet) {
             if (sheet != Sheet.SETTINGS) { adminOk = false; settingsPage = SettingsPages.HUB }
         }
@@ -202,8 +208,8 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         HardwareKeys { n -> latestFooter.getOrNull(n - 1)?.let { latestDo(it) } }
 
         Box(Modifier.fillMaxSize().background(E.ground)) {
-            Column(Modifier.fillMaxSize()) {
-                Header(ctx, alarmState, doorOpen, unlocked) { if (!hot) sheet = Sheet.SETTINGS }
+            Column(Modifier.fillMaxSize().alpha(if (night) 0.6f else 1f)) {
+                Header(ctx, alarmState, doorOpen, unlocked, night) { if (!hot) sheet = Sheet.SETTINGS }
                 Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     AlarmCard(ctx, alarmState) { if (!hot) sheet = Sheet.ALARM }
                     Security(
@@ -211,8 +217,8 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                         onMic = { micOn = !micOn; config.obj("mic_action")?.let { ctx.actions.perform(it, config) } },
                         onSpk = { spkOn = !spkOn; config.obj("speaker_action")?.let { ctx.actions.perform(it, config) } },
                     )
-                    if (!expanded && lights.isNotEmpty()) Lights(ctx)
-                    if (!expanded && todos.isNotEmpty()) Todos(ctx)
+                    if (!expanded && lights.isNotEmpty()) Lights(ctx, night)
+                    if (!expanded && !night && todos.isNotEmpty()) Todos(ctx)
                 }
                 Footer(footer, ringing, doAction)
             }
@@ -220,7 +226,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                 if (sheet == Sheet.CLIVE) Box(Modifier.fillMaxSize().padding(bottom = FOOTER_H)) {
                     CliveSheet(
                         CliveEnv(
-                            ctx, satellite, agent, pills, weather, alarmState, doorOpen, unlocked, notificationCount(alarmState, doorOpen),
+                            ctx, satellite, agent, pills, weather, alarmState, doorOpen, unlocked, notificationItems(alarmState, doorOpen, unlocked, drivewayOn, night).size,
                             onOpen = { config.obj("clive_action")?.let { ctx.actions.perform(it, config) } },
                         ),
                         onClose = { sheet = Sheet.NONE },
@@ -254,7 +260,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                                 }
                             }
                             sheet == Sheet.ALARM -> AlarmSheet(ctx, alarmState, onClose = { sheet = Sheet.NONE })
-                            sheet == Sheet.NOTIFICATIONS -> NotificationsSheet(ctx, alarmState, doorOpen, onClose = { sheet = Sheet.NONE })
+                            sheet == Sheet.NOTIFICATIONS -> NotificationsSheet(ctx, notificationItems(alarmState, doorOpen, unlocked, drivewayOn, night), night, onClose = { sheet = Sheet.NONE })
                             sheet == Sheet.PAIR -> PairSheet(ctx, onClose = { sheet = Sheet.SETTINGS })
                         }
                     }
@@ -262,9 +268,6 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
             }
         }
     }
-
-    private fun notificationCount(alarmState: String?, doorOpen: Boolean): Int =
-        (if (doorOpen) 1 else 0) + (if (alarmState != null && alarmState != "disarmed") 1 else 0)
 
     /** Read-only facts of the native dashboard shown on the Dashboard page. */
     private fun dashboardFacts(context: Context): List<Pair<String, String>> {
@@ -304,23 +307,22 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     // ---------------------------------------------------------------- header
 
     @Composable
-    private fun Header(ctx: CardContext, alarmState: String?, doorOpen: Boolean, unlocked: Boolean, onSettings: () -> Unit) {
+    private fun Header(ctx: CardContext, alarmState: String?, doorOpen: Boolean, unlocked: Boolean, night: Boolean, onSettings: () -> Unit) {
         val now = ctx.now()
-        val dnd = ctx.entity(dndEntity)?.state == "on"
         val w = ctx.entity(weather)
         val temp = w?.attrDouble("temperature")?.let { Math.round(it).toString() + "°" }
         Column(Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
                 T(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), 84, FontWeight.Light)
                 Box(Modifier.weight(1f))
-                if (dndEntity != null) RoundBtn(if (dnd) "mdi:moon-waning-crescent" else "mdi:bell-outline", dnd) { ctx.actions.callService("homeassistant", "toggle", null, jsonOf("entity_id" to dndEntity)) }
+                if (nightEntity != null) RoundBtn(if (night) "mdi:weather-night" else "mdi:weather-night-partly-cloudy", night) { ctx.actions.callService("homeassistant", "toggle", null, jsonOf("entity_id" to nightEntity)) }
                 Box(Modifier.width(10.dp))
                 RoundBtn("mdi:tune-vertical", false, onSettings)
                 Box(Modifier.width(18.dp))
                 if (temp != null) T(temp + (w.state.let { " · " + it.replace('-', ' ').replaceFirstChar { c -> c.uppercase() } }), 22, color = E.soft)
             }
             T(SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date(now)), 22, color = E.soft)
-            T(houseHeadline(alarmState, doorOpen, unlocked), 20, color = E.brass, modifier = Modifier.padding(top = 4.dp))
+            T(houseHeadline(alarmState, doorOpen, unlocked) + if (night) " · Night mode" else "", 20, color = E.brass, modifier = Modifier.padding(top = 4.dp))
         }
     }
 
@@ -390,7 +392,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     ) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (camera != null) {
-                Box(Modifier.fillMaxWidth().then(if (expanded) Modifier.weight(1f) else Modifier.height(260.dp)).clip(RoundedCornerShape(22.dp)).background(E.card)) {
+                Box(Modifier.fillMaxWidth().then(if (expanded) Modifier.weight(1f) else Modifier.height(200.dp)).clip(RoundedCornerShape(22.dp)).background(E.card)) {
                     CameraPicture(ctx, camera, Modifier.fillMaxSize(), live = expanded || ringing, fillHeight = true)
                     if (ringing || onCall) {
                         Box(Modifier.align(Alignment.TopStart).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(E.scrim).padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -413,16 +415,39 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     // ---------------------------------------------------------------- lights and tasks
 
     @Composable
-    private fun Lights(ctx: CardContext) {
+    private fun Lights(ctx: CardContext, night: Boolean) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            lights.forEach { l ->
-                val e = ctx.entity(l.entity)
-                val on = e?.state == "on"
-                val pct = if (on) brightnessToPercent(e?.attrDouble("brightness")?.toInt()) else 0
-                BarSlider(l.name ?: e?.friendlyName ?: l.entity, pct, on, E.lights,
-                    onTap = { ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity)) },
-                    onSet = { p -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to p), jsonOf("entity_id" to l.entity)) })
+            lights.forEach { l -> LightCard(ctx, l, night) }
+        }
+    }
+
+    /** One light: the brightness bar (steps of 5 %) with a presence bar under it. Night mode caps the brightness. */
+    @Composable
+    private fun LightCard(ctx: CardContext, l: LightCfg, night: Boolean) {
+        val e = ctx.entity(l.entity)
+        val on = e?.state == "on"
+        val pct = if (on) brightnessToPercent(e?.attrDouble("brightness")?.toInt()) else 0
+        val m = ctx.entity(l.motion)
+        val label = motionLabel(m?.let { it.state == "on" }, m?.lastChanged ?: 0L, ctx.now())
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card)) {
+            BarSlider(l.name ?: e?.friendlyName ?: l.entity, pct, on, E.lights,
+                onTap = {
+                    if (!on && night) ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightMax), jsonOf("entity_id" to l.entity))
+                    else ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity))
+                },
+                onSet = { p -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(p, night, nightMax)), jsonOf("entity_id" to l.entity)) })
+            if (label != null) PresenceBar(m?.state == "on", label)
+        }
+    }
+
+    @Composable
+    private fun PresenceBar(active: Boolean, label: String) {
+        Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MdiIcon(if (active) "mdi:motion-sensor" else "mdi:motion-sensor-off", if (active) E.brass else E.soft, size = 20.dp)
+                T(label, 15, color = if (active) E.brass else E.soft)
             }
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(if (active) E.brass else E.key))
         }
     }
 
@@ -497,12 +522,9 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     }
 
     @Composable
-    private fun NotificationsSheet(ctx: CardContext, alarmState: String?, doorOpen: Boolean, onClose: () -> Unit) {
+    private fun NotificationsSheet(ctx: CardContext, items: List<String>, night: Boolean, onClose: () -> Unit) {
         SheetFrame("Notifications", onClose) {
-            val items = buildList {
-                if (doorOpen) add("Front door is open")
-                if (alarmState != null && alarmState != "disarmed") add("Alarm: " + alarmLabel(alarmState))
-            }
+            if (night) T("Night mode: only urgent things show.", 16, color = E.soft)
             if (items.isEmpty()) T("Nothing needs you", 22, color = E.soft)
             items.forEach { T(it, 22, modifier = Modifier.padding(vertical = 8.dp)) }
             config.obj("notifications_action")?.let { a -> Key("Open all", Modifier.fillMaxWidth().height(64.dp)) { onClose(); ctx.actions.perform(a, config) } }
