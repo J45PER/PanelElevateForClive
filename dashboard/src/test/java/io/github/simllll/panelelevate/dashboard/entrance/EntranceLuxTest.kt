@@ -10,26 +10,6 @@ import org.junit.Test
 class EntranceLuxTest {
     private fun obj(s: String) = Json.parseToJsonElement(s) as JsonObject
 
-    @Test fun luxScaleStretchesTheDarkEnd() {
-        assertEquals(0f, LuxScale.position(0f), 0f)
-        assertEquals(1f, LuxScale.position(900f), 0f)
-        assertEquals(30, LuxScale.level(LuxScale.position(30f)))
-        assertEquals(5, LuxScale.level(0f))
-        assertEquals(500, LuxScale.level(1f))
-    }
-
-    @Test fun darkIsBelowTheLevel() {
-        assertEquals(true, LuxScale.isDark(3f, 30))
-        assertEquals(false, LuxScale.isDark(30f, 30))
-    }
-
-    @Test fun parsesLuxHistory() {
-        val h = parseLuxHistory(obj("""{"levels":[null,3.0,12],"on":[[0.1,0.2]]}"""))!!
-        assertEquals(listOf(null, 3f, 12f), h.levels)
-        assertEquals(listOf(0.1f to 0.2f), h.on)
-        assertNull(parseLuxHistory(obj("""{"nope":1}""")))
-    }
-
     @Test fun parsesPresence() {
         val m = parsePresence(
             obj("""{"lights":{"light.entrance":{"present":false,"off_in":12,"delay":30,"motion":true,"then":"dim","lux":["sensor.l"],"dark_lux":20,"sensors":["binary_sensor.m"]}}}"""),

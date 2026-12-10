@@ -54,7 +54,6 @@ import io.github.simllll.panelelevate.dashboard.cards.now
 import io.github.simllll.panelelevate.dashboard.icons.MdiIcon
 import io.github.simllll.panelelevate.dashboard.json.asObject
 import io.github.simllll.panelelevate.dashboard.json.asString
-import io.github.simllll.panelelevate.dashboard.json.asStringList
 import io.github.simllll.panelelevate.dashboard.json.array
 import io.github.simllll.panelelevate.dashboard.json.int
 import io.github.simllll.panelelevate.dashboard.json.jsonOf
@@ -70,7 +69,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class LightCfg(val entity: String, val name: String?, val motion: String?, val lux: List<String>)
+private data class LightCfg(val entity: String, val name: String?, val motion: String?)
 private data class TodoCfg(val entity: String, val name: String?, val color: Color)
 
 /**
@@ -119,7 +118,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     private val pairingCodeEntity = config.string("pairing_code_entity")
     private val alarmCodeLength = config.int("alarm_code_length") ?: 4
     private val lights = config.array("lights")?.mapNotNull { it.asObject() ?: it.asString()?.let { s -> jsonOf("entity" to s) } }
-        ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name"), o.string("motion"), o["lux"].asStringList()) } } ?: emptyList()
+        ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name"), o.string("motion")) } } ?: emptyList()
     private val todos = config.array("todos")?.mapNotNull { it.asObject() }
         ?.mapNotNull { o -> o.string("entity")?.let { TodoCfg(it, o.string("name"), parseColor(o.string("color")) ?: E.brass) } } ?: emptyList()
     private val unlockAfterMs = (config.int("relock_seconds") ?: 30) * 1000L
@@ -433,7 +432,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     /**
      * One light, as on the main app's collapsed cards: the brightness bar (steps of 5 %) with a power button, a presence pill that drains while the light counts
-     * down to off, and a strip with the room's brightness over the last 24 hours. Night mode caps the brightness.
+     * down to off. Night mode caps the brightness.
      */
     @Composable
     private fun LightCard(ctx: CardContext, l: LightCfg, night: Boolean, answer: Presence?) {
@@ -453,17 +452,6 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         val base = answer ?: sensorOn?.let { Presence(present = it, offIn = null, delay = 0, receivedAt = now, motion = true, sensors = sensorIds) }
         val presence = withLive(base, sensorOn, clearedAt, now)
         val remaining = presence?.remaining(now)
-        val luxIds = l.lux.ifEmpty { answer?.lux.orEmpty() }
-        val luxNow = luxIds.mapNotNull { ctx.entity(it)?.state?.toFloatOrNull() }.maxOrNull()
-        var history by remember(l.entity) { mutableStateOf<LuxHistory?>(null) }
-        LaunchedEffect(l.entity, luxIds) {
-            if (luxIds.isEmpty()) return@LaunchedEffect
-            while (true) {
-                runCatching { ctx.hass.command(jsonOf("type" to "church_drive/lux_history", "sensors" to luxIds, "lights" to listOf(l.entity))) }
-                    .getOrNull()?.let { parseLuxHistory(it) }?.let { history = it }
-                delay(5 * 60 * 1000L)
-            }
-        }
         val tint = if (on) E.lights else E.soft
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -481,7 +469,6 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                 ) { MdiIcon("mdi:power", tint, size = 28.dp) }
             }
             if (presence != null) PresencePill(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(44.dp))
-            if (luxNow != null) LuxStrip(luxNow, answer?.darkLux ?: 30, history, tint, Modifier.height(44.dp))
         }
     }
 
