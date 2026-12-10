@@ -17,6 +17,7 @@ fun CardRegistry.registerCustomCards() {
     register("custom:fab-card") { FabCard(it) }
     register("custom:mushroom-climate-card") { MushroomClimateCard(it) }
     register("custom:lock-feedback-card") { LockFeedbackCard(it) }
+    register("custom:church-entrance-card") { io.github.simllll.panelelevate.dashboard.entrance.EntranceCard(it) }
 }
 
 /** Custom rows used inside entities cards (also as auto-entities results). */
