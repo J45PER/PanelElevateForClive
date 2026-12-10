@@ -50,6 +50,9 @@ jobs:
 
       - name: Build Release APK
         env:
+          # Read access to the shared UI kit (cd-ui-kit) on GitHub Packages: GPR_TOKEN is a classic token with only read:packages.
+          GITHUB_ACTOR: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.GPR_TOKEN }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}

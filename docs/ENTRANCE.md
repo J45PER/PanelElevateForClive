@@ -56,8 +56,10 @@ of 5 %) with a power button, a presence pill (drains while the light counts down
 "Off in 12 s", "Nobody in"). The 24-hour brightness histogram is
 not used on this panel.
 
-The bars, wording and lux scale are ported from the Church Drive Android app (`Presence.kt`, `BarSlider.kt` in church-drive-cards) into `EntranceLux.kt`; they are a copy, kept in
-step by hand until the logic lives in a shared library. The data comes from the church_drive
+The bar slider, presence bar and presence wording come from the shared `cd-ui-kit` library of the Church Drive app (church-drive-cards, `companion/android/cd-ui-kit`),
+so both apps match. The panel gives it its colours in `ENTRANCE_CD_THEME` (`EntranceUi.kt`). It is the dependency `com.churchdrive:cd-ui-kit` from GitHub Packages, which needs a
+token that can read packages: locally put `gpr.user=<github user>` and `gpr.key=<token with read:packages>` in `~/.gradle/gradle.properties`; the release workflow uses the `GPR_TOKEN` repository
+secret. To take a newer kit, change the version in `dashboard/build.gradle.kts`. The data comes from the church_drive
 integration's `church_drive/presence` websocket command. Without
 that integration the card falls back to `motion:` (a motion or occupancy binary sensor, "Motion
 detected" / "No motion") set on the light.
