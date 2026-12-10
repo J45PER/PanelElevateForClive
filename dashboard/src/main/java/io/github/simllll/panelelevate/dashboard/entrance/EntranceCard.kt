@@ -54,6 +54,7 @@ import io.github.simllll.panelelevate.dashboard.cards.now
 import io.github.simllll.panelelevate.dashboard.icons.MdiIcon
 import io.github.simllll.panelelevate.dashboard.json.asObject
 import io.github.simllll.panelelevate.dashboard.json.asString
+import io.github.simllll.panelelevate.dashboard.json.asStringList
 import io.github.simllll.panelelevate.dashboard.json.array
 import io.github.simllll.panelelevate.dashboard.json.int
 import io.github.simllll.panelelevate.dashboard.json.jsonOf
@@ -69,7 +70,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class LightCfg(val entity: String, val name: String?, val motion: String?)
+private data class LightCfg(val entity: String, val name: String?, val motion: String?, val lux: List<String>)
 private data class TodoCfg(val entity: String, val name: String?, val color: Color)
 
 /**
@@ -118,7 +119,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     private val pairingCodeEntity = config.string("pairing_code_entity")
     private val alarmCodeLength = config.int("alarm_code_length") ?: 4
     private val lights = config.array("lights")?.mapNotNull { it.asObject() ?: it.asString()?.let { s -> jsonOf("entity" to s) } }
-        ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name"), o.string("motion")) } } ?: emptyList()
+        ?.mapNotNull { o -> o.string("entity")?.let { LightCfg(it, o.string("name"), o.string("motion"), o["lux"].asStringList()) } } ?: emptyList()
     private val todos = config.array("todos")?.mapNotNull { it.asObject() }
         ?.mapNotNull { o -> o.string("entity")?.let { TodoCfg(it, o.string("name"), parseColor(o.string("color")) ?: E.brass) } } ?: emptyList()
     private val unlockAfterMs = (config.int("relock_seconds") ?: 30) * 1000L
@@ -416,38 +417,71 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     @Composable
     private fun Lights(ctx: CardContext, night: Boolean) {
+        // What the house says about each light's presence sensors (the church_drive integration), asked every few seconds; without it the configured motion sensor is used.
+        var presence by remember { mutableStateOf<Map<String, Presence>>(emptyMap()) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                val answer = runCatching { ctx.hass.command(jsonOf("type" to "church_drive/presence")) }.getOrNull()
+                parsePresence(answer, System.currentTimeMillis())?.let { presence = it }
+                delay(if (presence.values.any { it.present || it.offIn != null }) 1000L else 3000L)
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            lights.forEach { l -> LightCard(ctx, l, night) }
+            lights.forEach { l -> LightCard(ctx, l, night, presence[l.entity]) }
         }
     }
 
-    /** One light: the brightness bar (steps of 5 %) with a presence bar under it. Night mode caps the brightness. */
+    /**
+     * One light, as on the main app's collapsed cards: the brightness bar (steps of 5 %) with a power button, a presence pill that drains while the light counts
+     * down to off, and a strip with the room's brightness over the last 24 hours. Night mode caps the brightness.
+     */
     @Composable
-    private fun LightCard(ctx: CardContext, l: LightCfg, night: Boolean) {
+    private fun LightCard(ctx: CardContext, l: LightCfg, night: Boolean, answer: Presence?) {
         val e = ctx.entity(l.entity)
         val on = e?.state == "on"
         val pct = if (on) brightnessToPercent(e?.attrDouble("brightness")?.toInt()) else 0
-        val m = ctx.entity(l.motion)
-        val label = motionLabel(m?.let { it.state == "on" }, m?.lastChanged ?: 0L, ctx.now())
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card)) {
-            BarSlider(l.name ?: e?.friendlyName ?: l.entity, pct, on, E.lights,
-                onTap = {
-                    if (!on && night) ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightMax), jsonOf("entity_id" to l.entity))
-                    else ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity))
-                },
-                onSet = { p -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(p, night, nightMax)), jsonOf("entity_id" to l.entity)) })
-            if (label != null) PresenceBar(m?.state == "on", label)
+        val now = ctx.now()
+        // The sensors that look after the light, followed live: their state is pushed at once, the house's answer only when asked.
+        val sensorIds = answer?.sensors?.takeIf { it.isNotEmpty() } ?: listOfNotNull(l.motion)
+        val sensorOn = sensorIds.takeIf { it.isNotEmpty() }?.let { ids -> ids.any { ctx.entity(it)?.state == "on" } }
+        var was by remember { mutableStateOf<Boolean?>(null) }
+        var clearedAt by remember { mutableStateOf<Long?>(null) }
+        if (sensorOn != was) {
+            if (was == true && sensorOn == false) clearedAt = now else if (sensorOn == true) clearedAt = null
+            was = sensorOn
         }
-    }
-
-    @Composable
-    private fun PresenceBar(active: Boolean, label: String) {
-        Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MdiIcon(if (active) "mdi:motion-sensor" else "mdi:motion-sensor-off", if (active) E.brass else E.soft, size = 20.dp)
-                T(label, 15, color = if (active) E.brass else E.soft)
+        val base = answer ?: sensorOn?.let { Presence(present = it, offIn = null, delay = 0, receivedAt = now, motion = true, sensors = sensorIds) }
+        val presence = withLive(base, sensorOn, clearedAt, now)
+        val remaining = presence?.remaining(now)
+        val luxIds = l.lux.ifEmpty { answer?.lux.orEmpty() }
+        val luxNow = luxIds.mapNotNull { ctx.entity(it)?.state?.toFloatOrNull() }.maxOrNull()
+        var history by remember(l.entity) { mutableStateOf<LuxHistory?>(null) }
+        LaunchedEffect(l.entity, luxIds) {
+            if (luxIds.isEmpty()) return@LaunchedEffect
+            while (true) {
+                runCatching { ctx.hass.command(jsonOf("type" to "church_drive/lux_history", "sensors" to luxIds, "lights" to listOf(l.entity))) }
+                    .getOrNull()?.let { parseLuxHistory(it) }?.let { history = it }
+                delay(5 * 60 * 1000L)
             }
-            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(if (active) E.brass else E.key))
+        }
+        val tint = if (on) E.lights else E.soft
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    BarSlider(l.name ?: e?.friendlyName ?: l.entity, pct, on, E.lights,
+                        onTap = {},
+                        onSet = { p -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(p, night, nightMax)), jsonOf("entity_id" to l.entity)) })
+                }
+                Box(
+                    Modifier.size(72.dp).clip(CircleShape).background(if (on) E.lights.copy(alpha = .22f) else E.key).clickable {
+                        if (!on && night) ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightMax), jsonOf("entity_id" to l.entity))
+                        else ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity))
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { MdiIcon("mdi:power", tint, size = 28.dp) }
+            }
+            if (presence != null) PresencePill(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(44.dp))
+            if (luxNow != null) LuxStrip(luxNow, answer?.darkLux ?: 30, history, tint, Modifier.height(44.dp))
         }
     }
 
@@ -575,7 +609,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         var drag by remember { mutableStateOf<Int?>(null) }
         val shown = drag ?: percent
         Box(
-            Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(18.dp)).background(E.card)
+            Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(18.dp)).background(E.key)
                 .pointerInput(Unit) { detectTapGestures { onTap() } }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(

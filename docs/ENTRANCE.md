@@ -51,8 +51,17 @@ read the helper. Keep the helper visible to admins only.
 
 ## Lights and night mode
 
-Each light is a card with the brightness bar (steps of 5 %) and a presence bar under it: set
-`motion:` on the light to a motion or occupancy binary sensor ("Motion now", "Clear · 12 min").
+Each light is a card laid out like the main app's collapsed light cards: the brightness bar (steps
+of 5 %) with a power button, a presence pill (drains while the light counts down: "Someone's in",
+"Off in 12 s", "Nobody in"), and a strip with the room's brightness over the last 24 hours
+(moon or sun, 48 half-hour bars, "3 lx").
+
+The bars, wording and lux scale are ported from the Church Drive Android app (`LuxBar.kt`,
+`Presence.kt`, `BarSlider.kt` in church-drive-cards) into `EntranceLux.kt`; they are a copy, kept in
+step by hand until the logic lives in a shared library. The data comes from the church_drive
+integration's `church_drive/presence` and `church_drive/lux_history` websocket commands. Without
+that integration the card falls back to `motion:` (a motion or occupancy binary sensor, "Motion
+detected" / "No motion") and `lux:` (a list of light sensor entities) set on the light.
 
 Night mode is a switch (`night_entity`, here `input_boolean.night_mode`; a routine can turn it on
 and off). While it is on: the screen is dimmed, lights cannot be turned above `night_max_brightness`
