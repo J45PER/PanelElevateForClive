@@ -47,6 +47,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.androidsvg)
+    implementation("com.churchdrive:cd-ui-kit:0.1.0")
     // libwebrtc for camera live views (receive-only; native code for arm64-v8a/armeabi-v7a only, see app ndk.abiFilters)
     implementation(libs.stream.webrtc)
 

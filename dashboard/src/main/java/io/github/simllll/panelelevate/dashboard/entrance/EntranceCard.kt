@@ -65,6 +65,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import androidx.compose.ui.graphics.SolidColor
+import com.churchdrive.uikit.BarSlider
+import com.churchdrive.uikit.Presence
+import com.churchdrive.uikit.PresenceBar
+import com.churchdrive.uikit.ProvideCdTheme
+import com.churchdrive.uikit.parsePresence
+import com.churchdrive.uikit.presenceFraction
+import com.churchdrive.uikit.presenceLine
+import com.churchdrive.uikit.withLive
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -131,7 +141,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     @Composable
     override fun Effects(ctx: CardContext) {
-        ctx.popups.Floating { Screen(ctx) }
+        ctx.popups.Floating { ProvideCdTheme(ENTRANCE_CD_THEME) { Screen(ctx) } }
     }
 
     // ---------------------------------------------------------------- screen
@@ -421,7 +431,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         LaunchedEffect(Unit) {
             while (true) {
                 val answer = runCatching { ctx.hass.command(jsonOf("type" to "church_drive/presence")) }.getOrNull()
-                parsePresence(answer, System.currentTimeMillis())?.let { presence = it }
+                parsePresence(answer.toPlain() as? Map<*, *>, System.currentTimeMillis())?.let { presence = it }
                 delay(if (presence.values.any { it.present || it.offIn != null }) 1000L else 3000L)
             }
         }
@@ -456,9 +466,13 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) {
-                    BarSlider(l.name ?: e?.friendlyName ?: l.entity, pct, on, E.lights,
-                        onTap = {},
-                        onSet = { p -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(p, night, nightMax)), jsonOf("entity_id" to l.entity)) })
+                    BarSlider(
+                        label = l.name ?: e?.friendlyName ?: l.entity, value = if (on) "$pct%" else "Off", fraction = pct / 100f,
+                        fill = SolidColor(E.lights.copy(alpha = .55f)), onSet = { f ->
+                            ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap((f * 100).roundToInt(), night, nightMax)), jsonOf("entity_id" to l.entity))
+                        },
+                        snap = { f -> snapPercent(f) / 100f }, valueOf = { f -> "${snapPercent(f)}%" }, labelInside = true, active = on,
+                    )
                 }
                 Box(
                     Modifier.size(72.dp).clip(CircleShape).background(if (on) E.lights.copy(alpha = .22f) else E.key).clickable {
@@ -468,7 +482,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                     contentAlignment = Alignment.Center,
                 ) { MdiIcon("mdi:power", tint, size = 28.dp) }
             }
-            if (presence != null) PresencePill(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(44.dp))
+            if (presence != null) PresenceBar(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(44.dp))
         }
     }
 
@@ -587,34 +601,6 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         Row(modifier.height(80.dp).clip(RoundedCornerShape(18.dp)).background(E.card).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             MdiIcon(icon, tint, size = 32.dp)
             Column { T(title, 15, color = E.soft); T(value, 22, FontWeight.Medium, tint) }
-        }
-    }
-
-    /** Church Drive BarSlider: label left, value right, white handle, steps of 5 %. */
-    @Composable
-    private fun BarSlider(label: String, percent: Int, on: Boolean, color: Color, onTap: () -> Unit, onSet: (Int) -> Unit) {
-        var drag by remember { mutableStateOf<Int?>(null) }
-        val shown = drag ?: percent
-        Box(
-            Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(18.dp)).background(E.key)
-                .pointerInput(Unit) { detectTapGestures { onTap() } }
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { o -> drag = snapPercent(o.x / size.width) },
-                        onHorizontalDrag = { c, _ -> drag = snapPercent(c.position.x / size.width) },
-                        onDragEnd = { drag?.let(onSet); drag = null },
-                        onDragCancel = { drag = null },
-                    )
-                },
-        ) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(shown / 100f).background(color.copy(alpha = if (on || drag != null) .55f else 0f)))
-            if (on || drag != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 0.dp).fillMaxWidth(shown / 100f), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.width(5.dp).height(40.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
-            }
-            Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(label, 20, color = if (on) E.text else E.soft, modifier = Modifier.weight(1f), maxLines = 1)
-                T(if (on || drag != null) "$shown%" else "Off", 20, color = if (on) E.text else E.soft)
-            }
         }
     }
 
