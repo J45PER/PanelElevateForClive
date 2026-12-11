@@ -94,10 +94,12 @@ class DashboardSettings(context: Context) {
         const val KEY_LOCK_VIDEO = "lock_video"
         const val KEY_LOCK_SLEEP_AFTER_S = "lock_sleep_after_s"
         const val KEY_ALARM_ENTITY = "alarm_entity"
+        /** Bearer token of the panel's own HTTP API (`httpApiToken`), used by the entrance Settings screen. */
+        const val KEY_PANEL_API_TOKEN = "panel_api_token"
         const val DEFAULT_BROWSER_ID = "walldisplay Wohnbereich"
         const val DEFAULT_RETURN_HOME_AFTER_S = 120
         const val DEFAULT_DIALOG_CLOSE_AFTER_S = 60
         val ALL_KEYS = listOf(KEY_URL, KEY_TOKEN, KEY_DASHBOARD, KEY_SCALE, KEY_BROWSER_ID, KEY_RETURN_HOME_AFTER_S,
-            KEY_DIALOG_CLOSE_AFTER_S, KEY_LOCK_ENTITY, KEY_LOCK_VIDEO, KEY_LOCK_SLEEP_AFTER_S, KEY_ALARM_ENTITY)
+            KEY_DIALOG_CLOSE_AFTER_S, KEY_LOCK_ENTITY, KEY_LOCK_VIDEO, KEY_LOCK_SLEEP_AFTER_S, KEY_ALARM_ENTITY, KEY_PANEL_API_TOKEN)
     }
 }

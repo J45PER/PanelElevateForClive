@@ -23,6 +23,7 @@ import android.util.Log
  * `--es lock_entity binary_sensor.x`, `--es lock_video /local/x.mp4`, `--es lock_sleep_after_s 10`
  * (guest lock, see [DashboardSettings.guestLock]; `none` turns the lock or its video off),
  * `--es alarm_entity alarm_control_panel.x` (alarm overlay, see [DashboardSettings.alarmEntity]; `none` = off).
+ * `--es panel_api_token <token>` (the panel's HTTP API token, for the entrance Settings screen).
  *
  * A running dashboard (same process) picks the change up immediately.
  */

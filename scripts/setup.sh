@@ -195,8 +195,8 @@ adb_ forward --remove tcp:$LOCAL_PORT >/dev/null || true
 echo "$result" | grep -q '"success":true' && log "Settings applied" || { echo "Settings failed: $result" >&2; exit 1; }
 
 # --- Native dashboard ---------------------------------------------------------------------------
-if [ -n "$HA_URL" ] || [ -n "$HA_TOKEN" ] || [ -n "$DASHBOARD" ] || [ -n "$BROWSER_ID" ]; then
-  args=()
+if true; then
+  args=(--es panel_api_token "'$API_TOKEN'")
   [ -n "$HA_URL" ] && args+=(--es url "'$HA_URL'")
   [ -n "$HA_TOKEN" ] && args+=(--es token "'$HA_TOKEN'")
   [ -n "$DASHBOARD" ] && args+=(--es dashboard "'$DASHBOARD'")

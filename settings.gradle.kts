@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "PanelElevate"
 include(":app")
 include(":dashboard")
- 
+include(":uikit")

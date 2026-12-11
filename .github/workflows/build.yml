@@ -1,0 +1,38 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'claude/**']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v3
+      - run: chmod +x gradlew
+      # Compile, run the unit tests and build the debug APK. The errors are also shown as an annotation (the log is not always readable from outside GitHub).
+      - name: Build and test
+        run: |
+          set +e
+          ./gradlew :dashboard:testDebugUnitTest :uikit:testDebugUnitTest :app:assembleDebug --console=plain 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            msg=$(grep -E "^e: |error:|FAILED|What went wrong|Execution failed|Could not resolve" -A2 build.log | head -80 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=Gradle build failed::${msg}"
+          fi
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-reports
+          path: dashboard/build/reports/tests/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PanelElevate-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
