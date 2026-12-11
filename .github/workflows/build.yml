@@ -20,7 +20,7 @@ jobs:
       - name: Build and test
         run: |
           set +e
-          ./gradlew :dashboard:testDebugUnitTest :app:assembleDebug --console=plain 2>&1 | tee build.log
+          ./gradlew :dashboard:testDebugUnitTest :uikit:testDebugUnitTest :app:assembleDebug --console=plain 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             msg=$(grep -E "^e: |error:|FAILED|What went wrong|Execution failed|Could not resolve" -A2 build.log | head -80 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')

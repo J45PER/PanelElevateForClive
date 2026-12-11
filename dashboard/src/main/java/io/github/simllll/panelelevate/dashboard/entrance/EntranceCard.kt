@@ -1,5 +1,17 @@
 package io.github.simllll.panelelevate.dashboard.entrance
 
+import android.os.SystemClock
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Brush
+import com.churchdrive.app.ui.BarSlider
+import com.churchdrive.app.ui.BrandTypography
+import com.churchdrive.app.ui.Presence
+import com.churchdrive.app.ui.PresenceBar
+import com.churchdrive.app.ui.Ui
+import com.churchdrive.app.ui.cliveDarkScheme
+import com.churchdrive.app.ui.presenceFraction
+import com.churchdrive.app.ui.presenceLine
+import com.churchdrive.app.ui.withLive
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -436,7 +448,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         LaunchedEffect(Unit) {
             while (true) {
                 val answer = runCatching { ctx.hass.command(jsonOf("type" to "church_drive/presence")) }.getOrNull()
-                parsePresence(answer, System.currentTimeMillis())?.let { presence = it }
+                presenceAnswer(answer)?.let { presence = it }
                 delay(if (presence.values.any { it.present || it.offIn != null }) 1000L else 3000L)
             }
         }
@@ -446,44 +458,50 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
     }
 
     /**
-     * One light, as on the main app's collapsed cards: the brightness bar (steps of 5 %) with a power button, a presence pill that drains while the light counts
-     * down to off. Night mode caps the brightness.
+     * One light, with the Church Drive app's own bar slider and presence pill (from :uikit, in the app's dark theme): the brightness bar (steps of 5 %) with a
+     * power button, and a pill that drains while the light counts down to off. Night mode caps the brightness.
      */
     @Composable
     private fun LightCard(ctx: CardContext, l: LightCfg, night: Boolean, answer: Presence?) {
         val e = ctx.entity(l.entity)
         val on = e?.state == "on"
         val pct = if (on) brightnessToPercent(e?.attrDouble("brightness")?.toInt()) else 0
-        val now = ctx.now()
+        ctx.now() // recompose every second so the countdown ticks
+        val clock = SystemClock.elapsedRealtime()
         // The sensors that look after the light, followed live: their state is pushed at once, the house's answer only when asked.
         val sensorIds = answer?.sensors?.takeIf { it.isNotEmpty() } ?: listOfNotNull(l.motion)
         val sensorOn = sensorIds.takeIf { it.isNotEmpty() }?.let { ids -> ids.any { ctx.entity(it)?.state == "on" } }
         var was by remember { mutableStateOf<Boolean?>(null) }
         var clearedAt by remember { mutableStateOf<Long?>(null) }
         if (sensorOn != was) {
-            if (was == true && sensorOn == false) clearedAt = now else if (sensorOn == true) clearedAt = null
+            if (was == true && sensorOn == false) clearedAt = clock else if (sensorOn == true) clearedAt = null
             was = sensorOn
         }
-        val base = answer ?: sensorOn?.let { Presence(present = it, offIn = null, delay = 0, receivedAt = now, motion = true, sensors = sensorIds) }
-        val presence = withLive(base, sensorOn, clearedAt, now)
-        val remaining = presence?.remaining(now)
+        val base = answer ?: sensorOn?.let { Presence(present = it, offIn = null, delay = 0, sensor = "", receivedAt = clock, motion = true, sensors = sensorIds) }
+        val presence = withLive(base, sensorOn, clearedAt, clock)
+        val remaining = presence?.remaining(clock)
         val tint = if (on) E.lights else E.soft
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    BarSlider(l.name ?: e?.friendlyName ?: l.entity, pct, on, E.lights,
-                        onTap = {},
-                        onSet = { p -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(p, night, nightMax)), jsonOf("entity_id" to l.entity)) })
+        MaterialTheme(colorScheme = cliveDarkScheme, typography = BrandTypography) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        BarSlider(
+                            label = l.name ?: e?.friendlyName ?: l.entity, value = if (on) "$pct%" else "Off", fraction = pct / 100f,
+                            fill = Brush.horizontalGradient(listOf(E.lights.copy(alpha = 0.45f), E.lights)), thumbOnly = false,
+                            onSet = { f -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(snapPercent(f), night, nightMax)), jsonOf("entity_id" to l.entity)) },
+                            snap = { snapPercent(it) / 100f }, valueOf = { "${snapPercent(it)}%" }, height = 56.dp,
+                        )
+                    }
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape).background(if (on) E.lights.copy(alpha = .22f) else E.key).clickable {
+                            if (!on && night) ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightMax), jsonOf("entity_id" to l.entity))
+                            else ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity))
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { MdiIcon("mdi:power", tint, size = 26.dp) }
                 }
-                Box(
-                    Modifier.size(72.dp).clip(CircleShape).background(if (on) E.lights.copy(alpha = .22f) else E.key).clickable {
-                        if (!on && night) ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightMax), jsonOf("entity_id" to l.entity))
-                        else ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity))
-                    },
-                    contentAlignment = Alignment.Center,
-                ) { MdiIcon("mdi:power", tint, size = 28.dp) }
+                if (presence != null) PresenceBar(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(Ui.TallTileHeight - 20.dp))
             }
-            if (presence != null) PresencePill(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(44.dp))
         }
     }
 
@@ -602,34 +620,6 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         Row(modifier.height(80.dp).clip(RoundedCornerShape(18.dp)).background(E.card).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             MdiIcon(icon, tint, size = 32.dp)
             Column { T(title, 15, color = E.soft); T(value, 22, FontWeight.Medium, tint) }
-        }
-    }
-
-    /** Church Drive BarSlider: label left, value right, white handle, steps of 5 %. */
-    @Composable
-    private fun BarSlider(label: String, percent: Int, on: Boolean, color: Color, onTap: () -> Unit, onSet: (Int) -> Unit) {
-        var drag by remember { mutableStateOf<Int?>(null) }
-        val shown = drag ?: percent
-        Box(
-            Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(18.dp)).background(E.key)
-                .pointerInput(Unit) { detectTapGestures { onTap() } }
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { o -> drag = snapPercent(o.x / size.width) },
-                        onHorizontalDrag = { c, _ -> drag = snapPercent(c.position.x / size.width) },
-                        onDragEnd = { drag?.let(onSet); drag = null },
-                        onDragCancel = { drag = null },
-                    )
-                },
-        ) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(shown / 100f).background(color.copy(alpha = if (on || drag != null) .55f else 0f)))
-            if (on || drag != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 0.dp).fillMaxWidth(shown / 100f), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.width(5.dp).height(40.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
-            }
-            Row(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(label, 20, color = if (on) E.text else E.soft, modifier = Modifier.weight(1f), maxLines = 1)
-                T(if (on || drag != null) "$shown%" else "Off", 20, color = if (on) E.text else E.soft)
-            }
         }
     }
 

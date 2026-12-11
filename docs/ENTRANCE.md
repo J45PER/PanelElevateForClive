@@ -56,11 +56,12 @@ of 5 %) with a power button, a presence pill (drains while the light counts down
 "Off in 12 s", "Nobody in"). The 24-hour brightness histogram is
 not used on this panel.
 
-The bars, wording and lux scale are ported from the Church Drive Android app (`Presence.kt`, `BarSlider.kt` in church-drive-cards) into `EntranceLux.kt`; they are a copy, kept in
-step by hand until the logic lives in a shared library. The data comes from the church_drive
-integration's `church_drive/presence` websocket command. Without
-that integration the card falls back to `motion:` (a motion or occupancy binary sensor, "Motion
-detected" / "No motion") set on the light.
+The slider, presence pill, wording and countdown are the Church Drive apps' own code, from the `:uikit`
+module: a verbatim copy of `companion/android/uikit` in church-drive-cards (the real app files plus the
+app's dark theme and Instrument Sans), drawn inside the app's own `cliveDarkScheme`. Never edit
+`uikit/src` here: change the original and run `scripts/sync-uikit.sh <path to church-drive-cards>`. The data
+comes from the church_drive integration's `church_drive/presence` websocket command. Without that
+integration the card falls back to the `motion:` sensor set on the light ("Motion detected" / "No motion").
 
 Night mode is a switch (`night_entity`, here `input_boolean.night_mode`; a routine can turn it on
 and off). While it is on: the screen is dimmed, lights cannot be turned above `night_max_brightness`

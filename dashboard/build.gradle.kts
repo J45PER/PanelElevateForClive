@@ -37,6 +37,7 @@ android {
 
 dependencies {
     implementation(platform(libs.compose.bom))
+    implementation(project(":uikit"))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ripple)
@@ -54,6 +55,7 @@ dependencies {
     implementation(libs.okhttp)
 
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.okhttpbom))
     testImplementation(libs.mockwebserver)
