@@ -94,6 +94,7 @@ internal class SettingsEnv(
     val onTestAudio: (() -> Unit)?,
     val onPair: () -> Unit,
     val onNeedAdmin: (String) -> Unit,
+    val onSetup: (() -> Unit)? = null,
 )
 
 private sealed interface Item {
@@ -240,6 +241,7 @@ private fun items(page: String, env: SettingsEnv, v: JsonObject?, readings: Stri
             Item.Info("Model", "Shelly Wall Display XL"),
             Item.Note("Linked and managed in the Clive Admin app."),
             Item.Action("Pair or reset", "Asks for the house PIN") { env.onPair(); true },
+            Item.Action("Run setup again", "Walks through the checks") { env.onSetup?.invoke(); true },
             Item.Action("Restart the panel", "Reboots") { env.client.device("reboot") },
         )
     }

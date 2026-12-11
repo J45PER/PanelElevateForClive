@@ -136,7 +136,7 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
     // ---------------------------------------------------------------- screen
 
-    private enum class Sheet { NONE, ALARM, NOTIFICATIONS, SETTINGS, CLIVE, PAIR }
+    private enum class Sheet { NONE, ALARM, NOTIFICATIONS, SETTINGS, CLIVE, PAIR, SETUP }
 
     /** Why the house PIN keypad is open. */
     private enum class PinFor { DOOR, ADMIN, PAIR }
@@ -150,14 +150,15 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
 
         val night = ctx.entity(nightEntity)?.state == "on"
         val drivewayOn = ctx.entity(drivewayMotion)?.state == "on"
-        var sheet by remember { mutableStateOf(Sheet.NONE) }
+        val context = LocalContext.current
+        // First start: the setup flow opens by itself, once (finished or skipped, it is remembered).
+        var sheet by remember { mutableStateOf(if (needsSetup(DashboardSettings(context).prefs.getBoolean(KEY_SETUP_DONE, false))) Sheet.SETUP else Sheet.NONE) }
         var pinFor by remember { mutableStateOf<PinFor?>(null) }
         var settingsPage by remember { mutableStateOf(SettingsPages.HUB) }
         var adminOk by remember { mutableStateOf(false) }
         var pendingPage by remember { mutableStateOf<String?>(null) }
         var micOn by remember { mutableStateOf(false) }
         var spkOn by remember { mutableStateOf(false) }
-        val context = LocalContext.current
         val settingsClient = remember { PanelSettingsClient(DashboardSettings(context).prefs.getString(DashboardSettings.KEY_PANEL_API_TOKEN, null)) }
         LaunchedEffect(sheet) {
             if (sheet != Sheet.SETTINGS) { adminOk = false; settingsPage = SettingsPages.HUB }
@@ -232,12 +233,26 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
                         onClose = { sheet = Sheet.NONE },
                     )
                 }
+                if (sheet == Sheet.SETUP) Box(Modifier.fillMaxSize()) {
+                    val pairCode = ctx.entity(pairingCodeEntity)?.state?.takeIf { it != "unknown" && it != "unavailable" }
+                    SetupScreen(
+                        SetupEnv(
+                            panelName, roomName,
+                            SetupCaps(canPair = pairingCodeEntity != null || satellite != null, checksPin = pinHashEntity != null, canTestAudio = config.obj("test_audio_action") != null),
+                            pairCode, ctx.entity(satellite)?.friendlyName,
+                            PinHash.isSet(ctx.entity(pinHashEntity)?.state),
+                            onTestAudio = config.obj("test_audio_action")?.let { a -> { ctx.actions.perform(a, config) } },
+                            onFinish = { DashboardSettings(context).prefs.edit().putBoolean(KEY_SETUP_DONE, true).apply(); sheet = Sheet.NONE },
+                        ),
+                    )
+                }
                 if (sheet == Sheet.SETTINGS) Box(Modifier.fillMaxSize().padding(bottom = FOOTER_H)) {
                     SettingsScreen(
                         SettingsEnv(
                             ctx, settingsClient, adminOk, panelName, roomName, cliveSwitches, dashboardFacts(context),
                             onTestAudio = config.obj("test_audio_action")?.let { a -> { ctx.actions.perform(a, config) } },
                             onPair = { pinFor = PinFor.PAIR },
+                            onSetup = { sheet = Sheet.SETUP },
                             onNeedAdmin = { p -> pendingPage = p; pinFor = PinFor.ADMIN },
                         ),
                         page = settingsPage, onPage = { settingsPage = it }, onClose = { sheet = Sheet.NONE },

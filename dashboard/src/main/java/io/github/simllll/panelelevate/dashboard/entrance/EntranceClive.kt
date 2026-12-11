@@ -78,8 +78,11 @@ internal fun parsePills(raw: List<JsonObject>): List<ClivePill> = raw.mapNotNull
 internal val DEFAULT_PILLS = listOf(
     ClivePill("What's the weather?", CliveCard.WEATHER),
     ClivePill("Any doors open?", CliveCard.DOORS),
-    ClivePill("Good night", CliveCard.NONE),
+    ClivePill("Is the house safe?", CliveCard.NONE),
+    ClivePill("How's the air quality?", CliveCard.NONE),
+    ClivePill("Anything need attention?", CliveCard.NONE),
     ClivePill("Turn off all the lights", CliveCard.NONE),
+    ClivePill("Good night", CliveCard.NONE),
 )
 
 internal class CliveEnv(

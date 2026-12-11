@@ -67,6 +67,22 @@ and off). While it is on: the screen is dimmed, lights cannot be turned above `n
 (default 30 %), the task cards are hidden, and the notifications sheet lists only urgent things
 (the alarm going off, the front door open). The doorbell, the alarm and Clive still work.
 
+## First-run setup
+
+On the first start the panel opens a short setup flow by itself: welcome, pairing code (when
+`pairing_code_entity` or `clive` is set), whether the house PIN is set (when `pin_hash_entity` is
+set; the PIN itself is set in the Clive Admin app), a microphone and speaker test (when
+`test_audio_action` is set), done. Steps the config can't support are left out. Finishing or
+skipping is remembered (`entrance_setup_done` in the dashboard prefs) and it never reopens by
+itself; Settings, Panel has "Run setup again".
+
+## Clive suggestions
+
+The default pills are weather, doors, house safety, air quality, "anything need attention", all
+lights off and good night. They only send the text to the conversation agent, so the last four
+rely on the agent knowing the Church Drive scripts (`script.clive_home_safety_check`,
+`clive_air_quality`, `clive_devices_attention`, `clive_doors`). Set `clive_pills` to change them.
+
 ## Settings
 
 Full screen, a menu of pages. Display, Sound and Clive, Dashboard, Hardware, Connection and This
