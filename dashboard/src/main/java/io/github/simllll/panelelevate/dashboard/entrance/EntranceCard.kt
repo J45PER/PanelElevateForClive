@@ -3,7 +3,9 @@ package io.github.simllll.panelelevate.dashboard.entrance
 import android.os.SystemClock
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Brush
-import com.churchdrive.app.ui.BarSlider
+import com.churchdrive.app.ui.LightPill
+import com.churchdrive.app.ui.Tone
+import com.churchdrive.app.ui.toneColorsFor
 import com.churchdrive.app.ui.BrandTypography
 import com.churchdrive.app.ui.Presence
 import com.churchdrive.app.ui.PresenceBar
@@ -481,26 +483,16 @@ class EntranceCard(private val config: JsonObject) : CardRenderer {
         val presence = withLive(base, sensorOn, clearedAt, clock)
         val remaining = presence?.remaining(clock)
         val tint = if (on) E.lights else E.soft
+        // The app's own light pill (from :uikit), on this panel's entities. Night mode caps what it asks for.
+        val kitLight = remember(e) { e?.let { toKitEntity(it) } }
+        val call = remember(night, nightMax) { kitCall(ctx, night, nightMax) }
         MaterialTheme(colorScheme = cliveDarkScheme, typography = BrandTypography) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(E.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        BarSlider(
-                            label = l.name ?: e?.friendlyName ?: l.entity, value = if (on) "$pct%" else "Off", fraction = pct / 100f,
-                            fill = Brush.horizontalGradient(listOf(E.lights.copy(alpha = 0.45f), E.lights)), thumbOnly = false,
-                            onSet = { f -> ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightCap(snapPercent(f), night, nightMax)), jsonOf("entity_id" to l.entity)) },
-                            snap = { snapPercent(it) / 100f }, valueOf = { "${snapPercent(it)}%" }, height = 56.dp,
-                        )
-                    }
-                    Box(
-                        Modifier.size(56.dp).clip(CircleShape).background(if (on) E.lights.copy(alpha = .22f) else E.key).clickable {
-                            if (!on && night) ctx.actions.callService("light", "turn_on", jsonOf("brightness_pct" to nightMax), jsonOf("entity_id" to l.entity))
-                            else ctx.actions.callService("light", "toggle", null, jsonOf("entity_id" to l.entity))
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) { MdiIcon("mdi:power", tint, size = 26.dp) }
-                }
-                if (presence != null) PresenceBar(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(Ui.TallTileHeight - 20.dp))
+                LightPill(
+                    light = kitLight, entityId = l.entity, name = l.name, tone = toneColorsFor(Tone.Lights, true), call = call,
+                    icon = { name, power, color, size -> MdiIcon(if (power) "mdi:power" else (name ?: "mdi:lightbulb"), color, size = size) },
+                )
+                if (presence != null) PresenceBar(presenceFraction(presence, remaining), presenceLine(presence, remaining), tint, Modifier.height(Ui.TallTileHeight * 0.7f))
             }
         }
     }
